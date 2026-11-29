@@ -1,5 +1,6 @@
 """Helpers: FuncWrapper, symbol table iteration, argument pushing."""
 import ctypes
+import inspect
 import operator
 from collections.abc import Mapping
 
@@ -134,6 +135,34 @@ class FuncWrapper:
 
     def __ge__(self, other):
         return _function_order(self, other, operator.ge)
+
+
+class _CallsFunc(property):
+    """_HocFunction.__call__. A call takes __call__ from the type and calls
+    what this property returns, the wrapper's _func: it runs with no
+    FuncWrapper.__call__ frame in front (property's own C __get__). Taken
+    from the class, as type(n.sin).__call__(n.sin, x), it is called itself."""
+
+    def __call__(self, wrapper, *args, **kwargs):
+        return wrapper._func(*args, **kwargs)
+
+
+# n.<name> of a top-level HOC function. Its _func is NEURON.__getattr__'s
+# nrn_func, which refuses a wrong keyword itself.
+class _HocFunction(FuncWrapper):
+    __slots__ = ()
+    # A class body sets __doc__ itself; keep FuncWrapper's help-text property.
+    __doc__ = FuncWrapper.__dict__["__doc__"]
+    __call__ = _CallsFunc(operator.attrgetter("_func"))
+    # inspect.signature's answer stays FuncWrapper's (and NEURON's).
+    __signature__ = inspect.signature(lambda *args, **kwargs: None)
+
+    def __init__(self, func, name):
+        self._func = func
+        self._name = name
+        self._doc = None
+        self._doc_key = self._key = name
+        self._fallback_doc = f"NEURON top-level function: n.{name}()"
 
 
 class _Singleton(type):

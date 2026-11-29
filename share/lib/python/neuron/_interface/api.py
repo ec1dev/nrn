@@ -346,6 +346,21 @@ _ERR_BUF_SIZE = 1024
 _ERR_BUF = ctypes.c_char * _ERR_BUF_SIZE
 
 
+class _ErrBufs(dict):
+    """The error buffers of a HOC call, by call depth (_HOC_DEPTH), made on
+    first use: making one costs ~0.1 us a call. No two calls in flight share
+    one. A call a callback makes is deeper than the call that ran the
+    callback, and no other thread calls until HOC_LOCK is free, with the depth
+    back at 0."""
+
+    def __missing__(self, depth):
+        buf = self[depth] = _ERR_BUF()
+        return buf
+
+
+_ERR_BUFS = _ErrBufs()
+
+
 def _check_nrn_error(ret, err_buf):
     """Raise the pending Python cause, otherwise the nothrow C API error."""
     if ret != 0:
@@ -704,11 +719,11 @@ _public_component_hooks_installed = False
 _component_error = ctypes.create_string_buffer(1024)
 
 
-def _component_error_pointer(exc):
+def _component_error_pointer(exc, message=None):
     # Core copies this message after ctypes returns; temporary bytes would die
     # too early. Even a broken exception __str__ must not escape CFUNCTYPE.
     try:
-        message = str(exc).encode("utf-8", errors="replace")
+        message = (message or str(exc)).encode("utf-8", errors="replace")
         message = message[:1023].decode("utf-8", errors="ignore").encode("utf-8")
     except BaseException:
         message = b"Python component callback failed"
@@ -800,17 +815,31 @@ def _pythonobject_payload_ptr(obj):
     )
 
 
+# The memory readers the per-callback paths use: bound once, a from_address
+# call costs about half as much as the attribute walk to it.
+_pointer_at = ctypes.c_void_p.from_address
+_pyobject_at = ctypes.py_object.from_address
+
+
 def _unwrap_pythonobject(obj):
     """Return the Python payload borrowed from a live PythonObject."""
     if not obj:
         return None
+    # A registry key is the address of the _Py2Nrn buffer its own entry holds,
+    # and only _py_pyobj_to_hoc_cfunctype wraps a payload in an Object: a hit
+    # is one of our PythonObjects, without the class check. The registry is
+    # empty with a native provider (A, C); a miss takes the checked path.
+    if _PY2NRN_REGISTRY:
+        entry = _PY2NRN_REGISTRY.get(_pointer_at(obj + _OBJECT_U_OFFSET).value)
+        if entry is not None:
+            return entry[1]
     if _nrn_class_name(obj) != b"PythonObject":
         raise TypeError("expected a HOC PythonObject")
-    this_ptr = ctypes.c_void_p.from_address(obj + _OBJECT_U_OFFSET).value
+    this_ptr = _pointer_at(obj + _OBJECT_U_OFFSET).value
     if this_ptr:
         try:
             # The payload slot read as a PyObject*, without a cast.
-            return ctypes.py_object.from_address(this_ptr + _PY2NRN_PO_OFFSET).value
+            return _pyobject_at(this_ptr + _PY2NRN_PO_OFFSET).value
         except ValueError:  # a NULL payload
             pass
     return sys.modules["__main__"]
@@ -849,12 +878,13 @@ def _is_hoc_number(value):
 
     That is what PyNumber_Check accepts, unless it is a sequence or float()
     fails: a numpy scalar (numpy.bool_ too) or a Decimal is a number; complex,
-    a numpy array (even 0-d), str and None are not. Nor is an instance of a
-    class defined in Python: NEURON 9.0 rejects every type with a sequence
-    methods table, which each such class has. NEURON master asks
-    PySequence_Check instead, which accepts one that has __float__.
+    a numpy array (even 0-d), str and None are not. On a released core nor is
+    an instance of a class defined in Python: NEURON 9.0 rejects every type
+    with a sequence methods table, which each such class has. NEURON master,
+    which the core without libnrnpython goes with, asks PySequence_Check
+    instead, which accepts one that has __float__ (a Fraction too).
     """
-    if type(value).__flags__ & _Py_TPFLAGS_HEAPTYPE:
+    if not PROVIDER_HOOKS and type(value).__flags__ & _Py_TPFLAGS_HEAPTYPE:
         return False
     if not _PyNumber_Check(value) or _PySequence_Check(value):
         return False
@@ -994,25 +1024,15 @@ def _install_cfunctype_methods():
         if not obj_ptr or package._pending_callback_exc is not None:
             return 0
         try:
-            this_ptr = ctypes.c_void_p.from_address(obj_ptr + _OBJECT_U_OFFSET).value
+            # Inside the handler: an interrupt is raised as each read returns.
+            this_ptr = _pointer_at(obj_ptr + _OBJECT_U_OFFSET).value
             if not this_ptr:
                 return 0
             try:
                 # The payload slot read as a PyObject*, without a cast.
-                callback = ctypes.py_object.from_address(
-                    this_ptr + _PY2NRN_PO_OFFSET
-                ).value
+                callback = _pyobject_at(this_ptr + _PY2NRN_PO_OFFSET).value
             except ValueError:  # a NULL payload
                 return 0
-        except BaseException as exc:
-            import sys
-
-            print(
-                f"myneuron CFUNCTYPE hoccommand_exec: " f"{type(exc).__name__}: {exc}",
-                file=sys.stderr,
-            )
-            return 0
-        try:
             # Same dispatch as NEURON's hoccommand_exec_help1: a
             # (callable, args) tuple calls callable(*args), with a non-tuple
             # args value passed as the single argument.
@@ -1203,6 +1223,7 @@ def _install_cfunctype_methods():
 
     @_PY2N_COMPONENT_T
     def _py_py2n_component(ho, sym, nindex, isfunc):
+        failed = None  # NEURON's HOC error text for the step that runs Python
         object_popped = False
         remaining_args = nindex
         marker_pending = bool(nindex and not isfunc)
@@ -1235,11 +1256,15 @@ def _install_cfunctype_methods():
                 _check_component_dimensions(ndim)
             # Attribute getters can re-enter HOC too, before __getitem__ or
             # a method starts. They need the same template-context boundary.
+            failed = "No attribute: " + name
             target = _call_python_component(
                 _python_component_target, (py_obj, name, ho)
             )
+            failed = None
             if isfunc:
+                failed = "PyObject method call failed: " + name
                 result = _call_python_component(target, args)
+                failed = None
             elif nindex:
                 # Native HOC numeric subscripts truncate toward zero, not
                 # Python's usual rejection of float sequence indices. Its
@@ -1269,7 +1294,7 @@ def _install_cfunctype_methods():
                 # Return across ctypes first; core unwinds the interrupted
                 # frame. No placeholder or subsequent HOC statement executes.
                 # The frame may be only partly consumed; OcJump restores it.
-                return _component_error_pointer(exc)
+                return _component_error_pointer(exc, failed)
             try:
                 if marker_pending:
                     _nrn_int_pop()
@@ -1636,30 +1661,30 @@ HOC_LOCK = threading.RLock()
 
 
 # Nesting of hoc_locked calls: 1 in a call from user code, more in a call a
-# Python callback makes from inside HOC.
-_hoc_call_depth = 0
+# Python callback makes from inside HOC. Changed only under HOC_LOCK. A list,
+# so nrn_func (__init__.py) counts in it as hoc_locked does, without its frame.
+_HOC_DEPTH = [0]
 
 
 def hoc_call_depth():
-    return _hoc_call_depth
+    return _HOC_DEPTH[0]
 
 
 def in_hoc_call():
     """True in a callback core makes on this thread."""
-    return _hoc_call_depth and HOC_LOCK._is_owned()
+    return _HOC_DEPTH[0] and HOC_LOCK._is_owned()
 
 
 def hoc_locked(func):
     """Run ``func`` holding HOC_LOCK."""
 
     def locked(*args, **kwargs):
-        global _hoc_call_depth
         with HOC_LOCK:
-            _hoc_call_depth += 1
+            _HOC_DEPTH[0] += 1
             try:
                 return func(*args, **kwargs)
             finally:
-                _hoc_call_depth -= 1
+                _HOC_DEPTH[0] -= 1
 
     locked.__name__ = func.__name__
     locked.__qualname__ = func.__qualname__
@@ -2646,3 +2671,30 @@ TYPES = TypeCodes()
 TYPES.discover()
 # Top-level codes are discovered here. Template-scoped ones are filled by
 # __init__.py after the singleton exists; TYPES.SECTION etc. are None until then.
+
+
+# --- Range-variable access in one call ---
+# nrn_rangevar_get_or_nan (nrn#3969) reads a scalar range variable and
+# returns NaN, never throwing, for a deleted section, a mechanism absent at x,
+# an unset or opaque POINTER or i_membrane_ without fast_imem.
+# nrn_rangevar_set_nothrow writes it, with the same bookkeeping as
+# nrn_rangevar_set (rangevar_written), and returns nonzero for the same cases
+# (neuronapi.cpp). Neither is in the pinned dev121 core: None there.
+if hasattr(libnrniv, "nrn_rangevar_get_or_nan") and hasattr(
+    libnrniv, "nrn_rangevar_set_nothrow"
+):
+    _i, _d, _p = ctypes.c_int, ctypes.c_double, ctypes.c_char_p
+    _nrn_rangevar_get_or_nan = _bind("nrn_rangevar_get_or_nan", _d, Symbol, Section, _d)
+    _nrn_rangevar_set_nothrow = _bind(
+        "nrn_rangevar_set_nothrow", _i, Symbol, Section, _d, _i, _d, _p, ctypes.c_size_t
+    )
+else:
+    _nrn_rangevar_get_or_nan = _nrn_rangevar_set_nothrow = None
+# The write's constant arguments, as objects of the argument types, which
+# ctypes passes fastest (about 150 ns less a call). The core writes the error
+# buffer only when the call fails, and nothing reads it (the caller's checked
+# path then raises NEURON's error), so one serves every call.
+_RV_INDEX = ctypes.c_int(0)
+_RANGEVAR_ERR = _ERR_BUF()
+_RV_ERR = ctypes.cast(_RANGEVAR_ERR, ctypes.c_char_p)
+_RV_ERR_SIZE = ctypes.c_size_t(_ERR_BUF_SIZE)
