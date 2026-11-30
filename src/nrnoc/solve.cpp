@@ -503,6 +503,7 @@ void sec_free(hoc_Item* secitem) {
     }
 #endif
     section_unref(sec);
+    ++nrn_sections_changed;  // after the change: see nrn_change_nseg
 }
 
 

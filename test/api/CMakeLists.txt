@@ -17,6 +17,7 @@ set(api_test_files
     rangevar_get_or_nan.cpp
     raw_hoc_errors.cpp
     runtime_pythonobject_marshaling.cpp
+    section_change_counter.cpp
     section_owner.cpp
     section_tree.cpp
     sectionlist_iterator_deleted.cpp
