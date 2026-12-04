@@ -137,7 +137,8 @@ int main(void) {
     size_t sc = *sec_changes;
     dc = *data_changes;
     nrn_nseg_set(bare, 5);
-    ok &= check(*sec_changes == sc + 1, "nseg change bumps section counter once");
+    // Twice: as the change starts, and once the new nodes are set up.
+    ok &= check(*sec_changes == sc + 2, "nseg change bumps section counter twice");
     ok &= check(*data_changes > dc, "nseg change bumps data counter");
     ok &= check(nrn_nseg_get(bare) == 5, "nseg updated before/at counter bump");
 
