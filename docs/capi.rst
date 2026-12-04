@@ -23,6 +23,8 @@ Initialization
     The arguments are passed to the NEURON simulator as if it was launched with that argv.
     The first argument is typically the program name (e.g., "NEURON").
     Some error messages may include the program name.
+    If NEURON is already running (``nrniv`` or an earlier call started it), this
+    does nothing and returns 0.
 
     **Example:**
     
@@ -87,6 +89,80 @@ Sections
         from neuron import n
         soma = n.Section('soma')
         dendrite = n.Section('dendrite')
+
+.. c:function:: bool nrn_section_owner_hooks_set(nrn_section_owner_name_func name, nrn_section_owner_cell_func cell, nrn_section_owner_cell_equals_func cell_equals, char* error_msg, size_t error_msg_size)
+
+    Install the hooks NEURON uses for sections owned by an object of the calling
+    interface (see :c:func:`nrn_section_new_owned`), such as a Python or MATLAB
+    ``Section``. NEURON's Python interface installs them for its sections.
+    Only one set of hooks can be installed at a time. Each hook gets the
+    ``Section*``; :c:func:`nrn_section_owner_get` gives its owner.
+
+    :param name: Returns the section's name, such as ``"cell.soma"``. Called only
+        for owned sections, and can be called inside :c:func:`nrn_section_new_owned`
+        (before it returns) and :c:func:`nrn_section_owned_release`. It must not
+        return ``NULL``, the string must stay valid until the next call, and a
+        section's name must not change while it is owned (the ``_pysec`` lookup
+        is keyed by it). Keep it under 190 characters: core copies it into fixed
+        buffers. A section without a name must be named
+        ``__nrnsec_0x<address>``; such
+        sections are left out of the ``_pysec`` lookup.
+    :param cell: Returns the owning cell with a new reference, or ``NULL``. Called
+        for any section, so it must return ``NULL`` for sections it does not own.
+    :param cell_equals: Returns nonzero if the section belongs to the given cell.
+    :param error_msg: Buffer for a diagnostic if installation fails.
+    :param error_msg_size: Size of ``error_msg``.
+    :returns: ``true`` on success. ``false`` if a hook is ``NULL``, if different
+        hooks are already installed (see :c:func:`nrn_section_owner_hooks_clear`).
+
+    The hooks are used by :func:`secname`, :func:`section_owner`,
+    :meth:`ParallelContext.gid2cell`, :meth:`NetCon.precell` and
+    ``precelllist``, :meth:`CVode.statename`, the ``_pysec`` name lookup and
+    :class:`BBSaveState`. They must not raise HOC errors. :class:`BBSaveState`
+    saves an owned section's cell only if it is a ``PythonObject``; for any other
+    cell the save stops with a HOC error. It drops a reference to what the cell hook returned, so the hook
+    must return a new wrapper each time (a cell that is a long-lived HOC object
+    loses a reference).
+
+.. c:function:: bool nrn_section_owner_hooks_clear(char* error_msg, size_t error_msg_size)
+
+    Remove the installed section owner hooks, whoever installed them, so that
+    :c:func:`nrn_section_owner_hooks_set` can install others.
+
+    :param error_msg: Buffer for a diagnostic if the hooks are not removed.
+    :param error_msg_size: Size of ``error_msg``.
+    :returns: ``true`` on success. ``false`` while any owned section exists (by
+        any provider).
+
+.. c:function:: Section* nrn_section_new_owned(void* owner)
+
+    Create a section owned by an object of the calling interface. It has no HOC
+    name of its own; its name and cell come from the hooks installed with
+    :c:func:`nrn_section_owner_hooks_set`.
+
+    :param owner: Opaque pointer to the owning object, stored with the section.
+    :returns: The new section, or ``NULL`` if ``owner`` is ``NULL``, the hooks
+        installed are not the ones from :c:func:`nrn_section_owner_hooks_set`.
+
+    Call :c:func:`nrn_section_owned_release` when the owner is destroyed.
+
+.. c:function:: void* nrn_section_owner_get(Section* sec)
+
+    The owner a section was created with, for the hooks: it is available
+    inside :c:func:`nrn_section_new_owned` before that returns.
+
+    :param sec: A section, or ``NULL``.
+    :returns: The ``owner`` given to :c:func:`nrn_section_new_owned`, or ``NULL``
+        for a section that is not owned, has been deleted, or is ``NULL``.
+
+.. c:function:: void nrn_section_owned_release(Section* sec)
+
+    Release a section created with :c:func:`nrn_section_new_owned` when its owner
+    is destroyed. The section is freed; if HOC already deleted it
+    (``delete_section``), only the reference HOC kept for the owner is dropped.
+    The name hook is called once more, to remove the ``_pysec`` entry.
+
+    :param sec: The section, or ``NULL`` (no effect).
 
 .. c:function:: void nrn_section_connect(Section* child_sec, double child_x, Section* parent_sec, double parent_x)
 
@@ -572,6 +648,8 @@ Segments
 .. c:function:: void nrn_segment_diam_set(Section* sec, double x, double diam)
 
     Set the diameter of a segment (specified as normalized position x along the Section).
+    On a section with 3-d points whose diameters are pending (just after :func:`pt3dadd`), the
+    segment diameters are derived from the points first, as :c:func:`nrn_rangevar_set` does.
 
     :param sec: Pointer to the Section.
     :param x: Normalized position along Section (0.0 to 1.0).
@@ -660,6 +738,47 @@ Segments
     .. code-block:: python
 
         idx = soma(0.5).node_index()  # node index at middle of Section
+
+.. c:function:: int nrn_segment_mechanisms(Section* sec, double x, Symbol** mechanisms, int max)
+
+    List the mechanisms in the node of the segment at normalized position x,
+    in the order of the node's property list. That is the order in which
+    Python's ``for mech in seg`` yields density mechanisms; it depends on the
+    order the mechanisms were added to the node and can differ between nodes
+    of one Section after an ``nseg`` change. The list includes every property
+    of the node: built-in ones such as ``capacitance`` and ``morphology``, ions
+    and point processes as well as density mechanisms.
+
+    :param sec: Pointer to the Section.
+    :param x: Normalized position along Section (0.0 to 1.0).
+    :param mechanisms: Array that receives up to ``max`` mechanism symbols, or
+        ``NULL`` to only count them.
+    :param max: Size of ``mechanisms``.
+    :returns: The number of mechanisms in the node, which may exceed ``max``;
+        -1 if sec is NULL or has been deleted, or if x is outside 0 to 1 or NaN.
+        At x = 0 and x = 1 the node is the end node, as for :c:func:`nrn_segment_node_index`.
+        x = ``sec.orientation()`` (normally 0) of a child Section is the parent's
+        node it connects to, with that node's mechanisms. The other end of a child
+        Section and both ends of a root Section have no density mechanisms, with one
+        exception: if the Section has ``extracellular``, those end nodes list it too.
+        Otherwise they list only what was placed there, such as a point process at
+        that end, and the count is 0 when there is none.
+
+    **C Usage:**
+
+    .. code-block:: c
+
+        Symbol* mechs[32];
+        int n = nrn_segment_mechanisms(soma, 0.5, mechs, 32);
+        for (int i = 0; i < n && i < 32; ++i) {
+            printf("%s\n", nrn_symbol_name(mechs[i]));
+        }
+
+    **Python Equivalent:**
+
+    .. code-block:: python
+
+        names = [mech.name() for mech in soma(0.5)]  # density mechanisms only
 
 .. c:function:: void nrn_rangevar_push(Symbol* sym, Section* sec, double x)
 
@@ -799,6 +918,122 @@ Segments
             fprintf(stderr, "%s\n", err);
         }
 
+.. c:function:: double nrn_rangevar_get_or_nan(Symbol* sym, Section* sec, double x)
+
+    Read a range variable at position ``x`` in one call, like
+    :c:func:`nrn_rangevar_get`, but return NaN instead of raising a HOC error
+    or throwing when the value cannot be read.
+
+    :param sym: Symbol of the range variable (e.g. ``v``, ``m_hh``).
+    :param sec: The section. A deleted section is allowed while the caller
+        still holds a reference to it (:c:func:`nrn_section_ref`).
+    :param x: Normalized position, 0 to 1.
+    :returns: The value, or NaN if it cannot be read.
+
+    A value that can be read is the same as HOC's ``sec.var(x)`` and
+    :c:func:`nrn_rangevar_get_nothrow` with index 0. As there, ``diam`` is
+    first recomputed from the 3-d points if they changed (which
+    :c:func:`nrn_rangevar_get` does not do). A ``diam`` of 0 or less found
+    then is set to 1e-6, as in HOC, and read as 1e-6 without HOC's error.
+
+    NaN is returned for every case :c:func:`nrn_rangevar_get_nothrow` reports
+    as an error: ``sym`` is null or not a range variable, ``sec`` is null or
+    deleted, ``x`` is outside [0, 1] or NaN, the mechanism is not inserted at
+    ``x``, a ``POINTER`` is not set or is opaque, and ``i_membrane_`` without
+    ``cvode.use_fast_imem(1)``. For an array range variable it reads element
+    0; use :c:func:`nrn_rangevar_get_nothrow` for the others.
+
+    A variable that holds NaN is also returned as NaN. A caller that needs to
+    tell the cases apart, or wants the error message, calls
+    :c:func:`nrn_rangevar_get_nothrow` only when it gets NaN, so the common
+    read stays one call. This suits an interface that cannot catch C++
+    exceptions, such as a ``ctypes`` binding.
+
+    **C Usage:**
+
+    .. code-block:: c
+
+        Symbol* v_sym = nrn_symbol("v");
+        double v = nrn_rangevar_get_or_nan(v_sym, soma, 0.5);
+        if (isnan(v)) {
+            char err[256];
+            if (nrn_rangevar_get_nothrow(v_sym, soma, 0.5, 0, &v, err, sizeof(err))) {
+                fprintf(stderr, "%s\n", err);
+            }
+        }
+
+.. c:function:: const size_t* nrn_data_change_counter(void)
+
+    The address of a count that goes up each time the storage of range
+    variables can move or be freed: a mechanism instance or a node made or
+    removed (``insert``, ``uninsert``, point processes, ``nseg`` changes,
+    deleting a Section), the storage sorted into a new order (as
+    :c:func:`nrn_finitialize` does after such a change), and an optional field
+    switched on or off (``cvode.use_fast_imem``). Writing values,
+    :c:func:`nrn_finitialize` and ``fadvance`` on an unchanged model leave it as
+    it is. The address is the same for the life of the process. The count is a
+    plain ``size_t``, not atomic: read it on the thread that changes the model.
+
+    A caller that took a pointer to a range variable's value (see
+    :c:func:`nrn_rangevar_ptr_or_null`) can read and write through it while the
+    count reads what it read before taking the pointer, and takes it again when
+    the count has moved. Reading the count through the pointer takes no function
+    call, which matters to a caller for whom each call is costly, such as
+    Python's ``ctypes``.
+
+    **C Usage:**
+
+    .. code-block:: c
+
+        const size_t* changes = nrn_data_change_counter();
+        size_t seen = *changes;
+        double* v = nrn_rangevar_ptr_or_null(nrn_symbol("v"), soma, 0.5);
+        // ... while *changes == seen, *v is soma(0.5).v
+
+.. c:function:: double* nrn_rangevar_ptr_or_null(Symbol* sym, Section* sec, double x)
+
+    The address of a range variable's value at ``x``, for use while
+    :c:func:`nrn_data_change_counter`'s count stands, or ``NULL`` when there is
+    no such address to keep.
+
+    :param sym: Symbol of the range variable (e.g. ``v``, ``m_hh``).
+    :param sec: The section.
+    :param x: Normalized position, strictly between 0 and 1.
+    :returns: The address, or ``NULL``.
+
+    ``NULL`` is returned for a null or deleted Section, a Section with no
+    segment nodes, ``x`` at or outside the ends, a Symbol that is not a range
+    variable, a mechanism not inserted at ``x``, and for values outside the
+    counted storage or with side effects on write: ``diam``, extracellular
+    variables, ``i_membrane_``, ``POINTER`` variables, array variables and
+    mechanisms whose values live in an object. It is also ``NULL`` while an
+    ``nseg`` change frees a Section's nodes (code that runs then, such as a
+    Python finalizer, can call it). The caller reads those through
+    :c:func:`nrn_rangevar_get_or_nan` or :c:func:`nrn_rangevar_get_nothrow`.
+
+    A write through the address is the same as :c:func:`nrn_rangevar_set` for
+    the variables it is returned for.
+
+.. c:function:: size_t nrn_kschan_symbol_changes(void)
+
+    How many times a ``KSChan`` has renamed one of its symbols in place
+    (:meth:`KSChan.name`, state names) or freed one (:meth:`KSChan.ion`,
+    :meth:`KSChan.remove_state`). A caller that keeps a ``Symbol*`` by name
+    looks each name up again with :c:func:`nrn_symbol` once the count has moved:
+    a kept symbol may now be another mechanism's variable, or freed memory. The
+    g/p switch of ``iv_type`` renames ``gmax`` to ``pmax`` in place without
+    counting: the symbol stays the same variable.
+
+    .. code-block:: c
+
+        size_t seen = nrn_kschan_symbol_changes();
+        Symbol* gmax = nrn_symbol("gmax_kA");  // kept by name
+        // ... HOC runs: KSChan.name("kB") ...
+        if (nrn_kschan_symbol_changes() != seen) {
+            gmax = nrn_symbol("gmax_kA");  // NULL now: the name is gone
+            seen = nrn_kschan_symbol_changes();
+        }
+
 .. c:function:: int nrn_rangevar_set_nothrow(Symbol* sym, Section* sec, double x, int index, double value, char* error_msg, size_t error_msg_size)
 
     Write element ``index`` of a range variable at position ``x``, with the same
@@ -806,6 +1041,26 @@ Segments
     ``diam`` or ``xraxial`` updates the section as :c:func:`nrn_rangevar_set` does.
 
     :returns: 0 on success, non-zero on error.
+
+.. c:function:: int nrn_rangevar_set_all(Symbol* sym, Section* sec, double value, char* error_msg, size_t error_msg_size)
+
+    Set a scalar range variable to ``value`` in every segment of ``sec``, as
+    ``sec.gnabar_hh = value`` does in Python: for ``v``, both end nodes too, and
+    a ``diam`` write updates the section as :c:func:`nrn_rangevar_set` does. One
+    call in place of one :c:func:`nrn_rangevar_set_nothrow` per segment.
+    Errors are reported as by :c:func:`nrn_rangevar_get_nothrow`, and an array
+    range variable or ``i_membrane_`` is an error. On error nothing is written.
+
+    :returns: 0 on success, non-zero on error.
+
+    **C Usage:**
+
+    .. code-block:: c
+
+        char err[256];
+        if (nrn_rangevar_set_all(nrn_symbol("gnabar_hh"), dend, 0.12, err, sizeof(err))) {
+            fprintf(stderr, "%s\n", err);
+        }
 
 .. c:function:: int nrn_rangevar_push_nothrow(Symbol* sym, Section* sec, double x, int index, char* error_msg, size_t error_msg_size)
 
@@ -2123,6 +2378,34 @@ Miscellaneous
         for (int i = 0; i < 100; i++) {
             vec_data[i] = i * 0.1;  // Set values
         }
+
+.. c:function:: const size_t* nrn_vector_change_counter(Object* vec)
+
+    The address of a count, kept by the Vector, that goes up each time the
+    Vector's size changes or its data may have moved: a resize, an append or
+    insert, a record or ``buffer_size`` call, and the operations that swap in
+    new storage. Writing an element leaves it as it is. The address is valid
+    while the Vector exists. The count is a plain ``size_t``, not atomic: read
+    it on the thread that changes the Vector.
+
+    :param vec: Pointer to the Vector object.
+    :returns: Address of the Vector's change count.
+
+    A caller that keeps the pointer from :c:func:`nrn_vector_data` and the
+    size can use them while the count reads what it read when it took them, and
+    takes them again when it has moved. Reading the count through the pointer
+    takes no function call, which matters to a caller for whom each call is
+    costly, such as Python's ``ctypes``.
+
+    **C Usage:**
+
+    .. code-block:: c
+
+        const size_t* changes = nrn_vector_change_counter(vec);
+        size_t seen = *changes;
+        double* data = nrn_vector_data(vec);
+        int n = nrn_vector_capacity(vec);
+        // ... while *changes == seen, data[0] to data[n - 1] are the Vector's
 
 .. c:function:: double nrn_property_get(const Object* obj, const char* name)
 

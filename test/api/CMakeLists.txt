@@ -1,30 +1,38 @@
-foreach(
-  api_test_file
-  deferred_unref.cpp
-  diam3d_pending.cpp
-  global_scalar.cpp
-  hh_sim.cpp
-  nlayer_extracellular.cpp
-  netcon.cpp
-  node_index.cpp
-  object_new_nothrow.cpp
-  object_new_wrap.cpp
-  object_ptr_push.cpp
-  plotshape_interface.cpp
-  property_array_steer.cpp
-  property_element_ptr.cpp
-  raw_hoc_errors.cpp
-  runtime_pythonobject_marshaling.cpp
-  section_tree.cpp
-  sectionlist_iterator_deleted.cpp
-  sectionlist_to_array.cpp
-  segment_diam.cpp
-  sections.cpp
-  stack_pops.cpp
-  symbol_array_dims.cpp
-  symbol_object_string.cpp
-  template_property.cpp
-  vclamp.cpp)
+set(api_test_files
+    data_change_counter.cpp
+    deferred_unref.cpp
+    diam3d_pending.cpp
+    global_scalar.cpp
+    hh_sim.cpp
+    kschan_symbol_changes.cpp
+    location_hook_errors.cpp
+    netcon.cpp
+    nlayer_extracellular.cpp
+    node_index.cpp
+    object_new_nothrow.cpp
+    object_new_wrap.cpp
+    object_ptr_push.cpp
+    plotshape_interface.cpp
+    property_array_steer.cpp
+    property_element_ptr.cpp
+    rangevar_get_or_nan.cpp
+    rangevar_set_all.cpp
+    raw_hoc_errors.cpp
+    runtime_pythonobject_marshaling.cpp
+    section_owner.cpp
+    section_tree.cpp
+    sectionlist_iterator_deleted.cpp
+    sectionlist_to_array.cpp
+    sections.cpp
+    segment_diam.cpp
+    segment_mechanisms.cpp
+    stack_pops.cpp
+    symbol_array_dims.cpp
+    symbol_object_string.cpp
+    template_property.cpp
+    vclamp.cpp
+    vector_change_counter.cpp)
+foreach(api_test_file ${api_test_files})
   string(REPLACE "." "_" api_test_name "${api_test_file}")
   add_executable(${api_test_name} ${api_test_file})
   cpp_cc_configure_sanitizers(TARGET ${api_test_name})
@@ -40,7 +48,6 @@ foreach(
   set_property(TEST "${test_name}" PROPERTY ENVIRONMENT "${NRN_RUN_FROM_BUILD_DIR_ENV}"
                                             "CURRENT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()
-
 # Reads Section::refcount, so it needs NEURON's internal headers.
 target_include_directories(
   sectionlist_iterator_deleted_cpp PRIVATE $<TARGET_PROPERTY:nrniv_lib,INCLUDE_DIRECTORIES>
