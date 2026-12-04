@@ -16,6 +16,7 @@
 #include "section.h"
 #include "shapeplt.h"
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <exception>
 #include <cstdio>
@@ -65,6 +66,7 @@ extern NRN_DLLSYM Object* (*nrnpy_pysec_cell_p_)(Section*);
 extern NRN_DLLSYM int (*nrnpy_pysec_cell_equals_p_)(Section*, Object*);
 extern std::tuple<int, const char**> nrn_mpi_setup(int argc, const char** argv);
 extern std::size_t nrn_kschan_symbols_changed;
+extern std::atomic<uint64_t> nrn_vectors_changed;
 
 extern "C" {
 
@@ -316,7 +318,9 @@ bool nrn_section_is_active(const Section* sec) {
 }
 
 const size_t* nrn_section_change_counter(void) {
-    return &nrn_sections_changed;
+    static_assert(sizeof(std::atomic<size_t>) == sizeof(size_t) &&
+                  alignof(std::atomic<size_t>) == alignof(size_t));
+    return reinterpret_cast<const size_t*>(&nrn_sections_changed);
 }
 
 void nrn_section_ref(Section* sec) {
@@ -589,6 +593,188 @@ double nrn_rangevar_get_or_nan(Symbol* sym, Section* sec, double x) {
         return pd ? *pd : nan;
     } catch (...) {
         return nan;
+    }
+}
+
+const uint64_t* nrn_data_change_counter(void) {
+    static_assert(sizeof(std::atomic<uint64_t>) == sizeof(uint64_t) &&
+                  alignof(std::atomic<uint64_t>) == alignof(uint64_t));
+    return reinterpret_cast<const uint64_t*>(&nrn_data_changed);
+}
+
+namespace {
+// While an nseg change with keep_nseg_parm(0) frees a section's nodes one by
+// one, Python run there (a finalizer) sees null entries in sec->pnode.
+bool nodes_set(Section* sec) {
+    for (int i = 0; i < sec->nnode; ++i) {
+        if (!sec->pnode[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+}  // namespace
+
+double* nrn_rangevar_ptr_or_null(Symbol* sym, Section* sec, double x) {
+    try {
+        if (!sym || sym->type != RANGEVAR || !sec || !sec->prop || !sec->pnode || sec->nnode <= 1 ||
+            !(0.0 < x && x < 1.0)) {
+            return nullptr;
+        }
+        Node* const nd = sec->pnode[node_index(sec, x)];
+        if (!nd) {
+            return nullptr;
+        }
+        if (sym->u.rng.type == VINDEX) {
+            auto handle = nd->v_handle();
+            return handle ? static_cast<double*>(handle) : nullptr;
+        }
+        if (sym->u.rng.type == MORPHOLOGY || sym->u.rng.type == EXTRACELL ||
+            sym->u.rng.type == IMEMFAST || sym->subtype == NRNPOINTER || is_array(*sym)) {
+            return nullptr;
+        }
+        Prop* const m = nrn_mechanism(sym->u.rng.type, nd);
+        if (!m || m->ob) {
+            return nullptr;
+        }
+        auto handle = m->param_handle_legacy(sym->u.rng.index);
+        return handle ? static_cast<double*>(handle) : nullptr;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+int nrn_rangevar_get_all(Symbol* sym, Section* sec, double* out, int n) {
+    try {
+        if (!sym || sym->type != RANGEVAR || !sec || !sec->prop || !sec->pnode || !out ||
+            n != sec->nnode - 1 || n < 0 || !nodes_set(sec)) {
+            return 1;
+        }
+        if (sym->u.rng.type == EXTRACELL || sym->u.rng.type == IMEMFAST ||
+            sym->subtype == NRNPOINTER || is_array(*sym)) {
+            return 1;
+        }
+        bool const rev = sec->prop->dparam[3].get<double>() != 0.0;
+        if (sym->u.rng.type == VINDEX) {
+            for (int k = 0; k < n; ++k) {
+                int const inode = rev ? (n - 1 - k) : k;
+                out[k] = sec->pnode[inode]->v();
+            }
+            return 0;
+        }
+        if (sym->u.rng.type == MORPHOLOGY) {
+            if (sec->recalc_area_) {
+                nrn_area_ri_no_diam_error(sec);
+            }
+            for (int k = 0; k < n; ++k) {
+                int const inode = rev ? (n - 1 - k) : k;
+                Prop* const m = nrn_mechanism(MORPHOLOGY, sec->pnode[inode]);
+                if (!m) {
+                    return 1;
+                }
+                out[k] = m->param(0);
+            }
+            return 0;
+        }
+        int const mtype = sym->u.rng.type;
+        int const idx = sym->u.rng.index;
+        for (int k = 0; k < n; ++k) {
+            int const inode = rev ? (n - 1 - k) : k;
+            Prop* const m = nrn_mechanism(mtype, sec->pnode[inode]);
+            if (!m) {
+                return 1;
+            }
+            if (m->ob) {
+                out[k] = *m->ob->u.dataspace[idx].pval;
+            } else {
+                auto const handle = m->param_handle_legacy(idx);
+                if (!handle) {
+                    return 1;
+                }
+                out[k] = *handle;
+            }
+        }
+        return 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+int nrn_rangevar_set_all(Symbol* sym,
+                         Section* sec,
+                         double value,
+                         char* error_msg,
+                         size_t error_msg_size) {
+    if (error_msg && error_msg_size) {
+        error_msg[0] = '\0';
+    }
+    auto fail = [&](const std::string& message) {
+        if (error_msg && error_msg_size) {
+            std::strncpy(error_msg, message.c_str(), error_msg_size - 1);
+            error_msg[error_msg_size - 1] = '\0';
+        }
+        return 1;
+    };
+    try {
+        if (!sym || sym->type != RANGEVAR) {
+            return fail("not a range variable");
+        }
+        if (!sec || !sec->prop || !sec->pnode || sec->nnode <= 1) {
+            return fail("section was deleted");
+        }
+        if (!nodes_set(sec)) {
+            return fail("the section's nodes are being changed");
+        }
+        if (is_array(*sym)) {
+            return fail(std::string(sym->name) + ": array range variable");
+        }
+        if (sym->subtype == NRNPOINTER) {
+            return fail(std::string(sym->name) + ": POINTER cannot be broadcast");
+        }
+        int const n = sec->nnode - 1;
+        if (sym->u.rng.type == VINDEX) {
+            for (int inode = 0; inode < n; ++inode) {
+                sec->pnode[inode]->v() = value;
+            }
+            return 0;
+        }
+        if (sym->u.rng.type == IMEMFAST) {
+            if (!nrn_use_fast_imem) {
+                return fail("i_membrane_ needs cvode.use_fast_imem(1)");
+            }
+            for (int inode = 0; inode < n; ++inode) {
+                *sec->pnode[inode]->sav_rhs_handle() = value;
+            }
+            return 0;
+        }
+        if (sym->u.rng.type == MORPHOLOGY && sec->recalc_area_ && sec->npt3d) {
+            nrn_area_ri_no_diam_error(sec);
+        }
+        int const mtype = sym->u.rng.type;
+        int const idx = sym->u.rng.index;
+        for (int inode = 0; inode < n; ++inode) {
+            Prop* const m = nrn_mechanism(mtype, sec->pnode[inode]);
+            if (!m) {
+                return fail(std::string(sym->name) + ": mechanism is not inserted at this location");
+            }
+            if (!m->ob && !m->param_handle_legacy(idx)) {
+                return fail(std::string(sym->name) + ": invalid parameter handle");
+            }
+        }
+        for (int inode = 0; inode < n; ++inode) {
+            Prop* const m = nrn_mechanism(mtype, sec->pnode[inode]);
+            if (m->ob) {
+                *m->ob->u.dataspace[idx].pval = value;
+            } else {
+                *m->param_handle_legacy(idx) = value;
+            }
+        }
+        rangevar_written(sym, sec);
+        return 0;
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    } catch (...) {
+        return fail("unknown error");
     }
 }
 
@@ -1436,6 +1622,12 @@ int nrn_vector_capacity(const Object* vec) {
 double* nrn_vector_data(Object* vec) {
     // TODO: throw exception if vec is not a Vector
     return vector_vec((IvocVect*) vec->u.this_pointer);
+}
+
+const uint64_t* nrn_vector_change_counter(void) {
+    static_assert(sizeof(std::atomic<uint64_t>) == sizeof(uint64_t) &&
+                  alignof(std::atomic<uint64_t>) == alignof(uint64_t));
+    return reinterpret_cast<const uint64_t*>(&nrn_vectors_changed);
 }
 
 namespace {

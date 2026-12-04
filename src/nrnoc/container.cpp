@@ -4,8 +4,12 @@
 #include "neuron/model_data.hpp"
 #include "section.h"
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+
+std::atomic<uint64_t> nrn_data_changed{0};
 
 namespace {
 void invalidate_cache() {

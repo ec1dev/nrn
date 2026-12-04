@@ -3,6 +3,9 @@
 #include "hocdec.h"
 #include "membfunc.h"
 
+#include <atomic>
+#include <cstdint>
+
 struct Memb_list;
 struct NrnThread;
 struct Point_process;
@@ -88,6 +91,7 @@ extern int nrn_matrix_cnt_;          // defined in treeset.cpp
 extern NRN_DLLSYM int diam_changed;  // defined in cabcode.cpp
 extern int tree_changed;             // defined in cabcode.cpp
 extern size_t nrn_sections_changed;  // defined in cabcode.cpp
+extern std::atomic<uint64_t> nrn_data_changed;  // defined in container.cpp
 // ctypes (rxd, gui2) looks these up by C name. MSVC C++ mangles data.
 #ifdef __cplusplus
 extern "C" {

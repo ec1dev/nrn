@@ -30,7 +30,8 @@ set(api_test_files
     symbol_array_dims.cpp
     symbol_object_string.cpp
     template_property.cpp
-    vclamp.cpp)
+    vclamp.cpp
+    vector_change_counter.cpp)
 foreach(api_test_file ${api_test_files})
   string(REPLACE "." "_" api_test_name "${api_test_file}")
   add_executable(${api_test_name} ${api_test_file})
@@ -119,6 +120,24 @@ add_test(NAME "api::rangevar_nothrow_cpp" COMMAND rangevar_nothrow_cpp)
 set_property(
   TEST "api::rangevar_nothrow_cpp" PROPERTY ENVIRONMENT "${NRN_RUN_FROM_BUILD_DIR_ENV}"
                                             "CURRENT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_executable(data_change_counter_cpp data_change_counter.cpp ${setpointer_gens})
+cpp_cc_configure_sanitizers(TARGET data_change_counter_cpp)
+target_include_directories(
+  data_change_counter_cpp PRIVATE $<TARGET_PROPERTY:nrniv_lib,INCLUDE_DIRECTORIES>
+                                  ${PROJECT_BINARY_DIR}/include)
+target_compile_definitions(data_change_counter_cpp
+                           PRIVATE $<TARGET_PROPERTY:nrniv_lib,COMPILE_DEFINITIONS>)
+target_link_libraries(data_change_counter_cpp ${CMAKE_DL_LIBS})
+target_link_libraries(data_change_counter_cpp nrniv_lib)
+target_link_options(data_change_counter_cpp PRIVATE -rdynamic)
+if(NRN_ENABLE_CORENEURON)
+  target_compile_definitions(data_change_counter_cpp PUBLIC CORENEURON_ENABLED)
+endif()
+add_test(NAME "api::data_change_counter_cpp" COMMAND data_change_counter_cpp)
+set_property(
+  TEST "api::data_change_counter_cpp" PROPERTY ENVIRONMENT "${NRN_RUN_FROM_BUILD_DIR_ENV}"
+                                               "CURRENT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(rangevar_handle_str_cpp rangevar_handle_str.cpp ${setpointer_gens})
 cpp_cc_configure_sanitizers(TARGET rangevar_handle_str_cpp)

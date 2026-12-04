@@ -6,7 +6,9 @@
 #include "neuron/container/soa_identifier.hpp"
 
 #include <algorithm>  // std::transform
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <mutex>
@@ -15,8 +17,13 @@
 #include <utility>
 #include <vector>
 
+extern std::atomic<uint64_t> nrn_data_changed;
+
 namespace neuron::container {
 namespace detail {
+inline void nrn_data_bump_change_counter() noexcept {
+    ::nrn_data_changed.fetch_add(1, std::memory_order_release);
+}
 template <typename T, typename... Ts>
 inline constexpr bool type_in_pack_v = std::disjunction_v<std::is_same<T, Ts>...>;
 // https://stackoverflow.com/a/67106430
@@ -304,6 +311,7 @@ struct field_data {
             m_data_ptr[0] = nullptr;
             defer_delete(std::move(m_data_ptr));
         }
+        nrn_data_bump_change_counter();
     }
 
     [[nodiscard]] data_type* const* data_ptrs() const {
@@ -727,6 +735,19 @@ struct soa {
      */
     soa& operator=(soa const&) = delete;
 
+    ~soa() {
+        auto clear_vec = [](auto const& /* tag */,
+                            auto& vec,
+                            int /* field_index */,
+                            int /* array_dim */) {
+            vec.clear();
+            vec.shrink_to_fit();
+        };
+        for_each_tag_vector_impl<detail::may_cause_reallocation::No, decltype(clear_vec), Tags...>(
+            clear_vec);
+        detail::nrn_data_bump_change_counter();
+    }
+
     /**
      * @brief Get the size of the container.
      *
@@ -772,6 +793,7 @@ struct soa {
             [](auto const& tag, auto& vec, int field_index, int array_dim) {
                 vec.shrink_to_fit();
             });
+        detail::nrn_data_bump_change_counter();
     }
 
   private:
@@ -808,6 +830,7 @@ struct soa {
             [new_size = old_size - 1](auto const& tag, auto& vec, int field_index, int array_dim) {
                 vec.resize(new_size * array_dim);
             });
+        detail::nrn_data_bump_change_counter();
     }
 
     friend struct state_token<Storage>;
@@ -1101,6 +1124,7 @@ struct soa {
             if (m_sorted && m_unsorted_callback) {
                 m_unsorted_callback();
             }
+            detail::nrn_data_bump_change_counter();
         }
         // In any case, applying a permutation leaves the container in sorted
         // state. The caller made an explicit choice about which element should
@@ -1182,6 +1206,7 @@ struct soa {
         // Update the pointer-to-row-number in m_indices so it refers to the
         // same thing as index
         m_indices.back() = static_cast<non_owning_identifier_without_container>(index);
+        detail::nrn_data_bump_change_counter();
         return index;
     }
 

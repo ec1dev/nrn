@@ -23,7 +23,11 @@ R nrnpy_call(R (*hook)(P...), A... args) {
 bool nrnpy_launch_interface();
 template <typename Hook>
 void nrnpy_need_hook(Hook const& hook) {
+#if USE_PYTHON
     if (!hook) {
         nrnpy_launch_interface();
     }
+#else
+    (void) hook;
+#endif
 }

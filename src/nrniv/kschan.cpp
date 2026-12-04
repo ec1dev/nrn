@@ -968,10 +968,12 @@ void KSChan::setname(const char* s) {
         free(mechsym_->name);
         mechsym_->name = strdup(suffix);
         ++nrn_kschan_symbols_changed;
+        nrn_data_changed.fetch_add(1, std::memory_order_release);
         if (is_point()) {
             free(rlsym_->name);
             rlsym_->name = strdup(suffix);
             ++nrn_kschan_symbols_changed;
+            nrn_data_changed.fetch_add(1, std::memory_order_release);
         }
 
         Symbol* sp;
@@ -990,6 +992,7 @@ void KSChan::setname(const char* s) {
                     free(sp->name);
                     sp->name = s1;
                     ++nrn_kschan_symbols_changed;
+                    nrn_data_changed.fetch_add(1, std::memory_order_release);
                 }
             }
         }
@@ -2066,6 +2069,7 @@ void KSChan::sname_install() {
         free(snew[i + soffset_]->name);
         snew[i + soffset_]->name = strdup(buf);
         ++nrn_kschan_symbols_changed;
+        nrn_data_changed.fetch_add(1, std::memory_order_release);
         if (strlen(buf1) > 0) {
             state_[i].name_ = buf1;
         }
@@ -2109,7 +2113,6 @@ Symbol** KSChan::newppsym(int n) {
 }
 
 void KSChan::freesym(Symbol* s, Symbol* top) {
-    ++nrn_kschan_symbols_changed;
     if (top) {
         assert(top->type == TEMPLATE);
         hoc_unlink_symbol(s, top->u.ctemplate->symtable);
@@ -2127,6 +2130,8 @@ void KSChan::freesym(Symbol* s, Symbol* top) {
         free(s->extra);
     }
     free(s);
+    ++nrn_kschan_symbols_changed;
+    nrn_data_changed.fetch_add(1, std::memory_order_release);
 }
 
 void KSChan::setupmat() {

@@ -5,9 +5,17 @@
 #include "nrnmutdec.h"
 #include "ocnotify.h"
 
+#include <atomic>
+#include <cstdint>
 #include <vector>
 #include <numeric>
 #include <algorithm>
+
+extern std::atomic<uint64_t> nrn_vectors_changed;
+
+inline void nrn_vector_bump_change_counter() noexcept {
+    nrn_vectors_changed.fetch_add(1, std::memory_order_release);
+}
 
 using ParentVect = std::vector<double>;
 struct Object;
@@ -50,6 +58,7 @@ class IvocVect {
             notify_freed_val_array(vec_.data(), vec_.size());
         }
         vec_.resize(n);
+        nrn_vector_bump_change_counter();
     }
 
     inline void resize(size_t n, double fill_value) {
@@ -57,6 +66,7 @@ class IvocVect {
             notify_freed_val_array(vec_.data(), vec_.size());
         }
         vec_.resize(n, fill_value);
+        nrn_vector_bump_change_counter();
     }
 
     inline double& operator[](size_t index) {
@@ -81,6 +91,7 @@ class IvocVect {
 
     inline void push_back(double v) {
         vec_.push_back(v);
+        nrn_vector_bump_change_counter();
     }
 
 #if NRN_ENABLE_THREADS

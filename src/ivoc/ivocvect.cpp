@@ -139,6 +139,10 @@ int cmpfcn(double a, double b) {
     return ((a) <= (b)) ? (((a) == (b)) ? 0 : -1) : 1;
 }
 
+// Monotonic counter bumped post-mutation whenever any IvocVect changes size,
+// capacity/data pointer, swaps storage, or is destroyed.
+std::atomic<uint64_t> nrn_vectors_changed{0};
+
 extern int vector_arg_px(int, double**);
 
 IvocVect::IvocVect(Object* o) {
@@ -171,6 +175,9 @@ IvocVect::~IvocVect() {
         delete[] label_;
     }
     notify_freed_val_array(vec_.data(), vec_.capacity());
+    vec_.clear();
+    vec_.shrink_to_fit();
+    nrn_vector_bump_change_counter();
 }
 
 void IvocVect::label(const char* label) {
@@ -1371,6 +1378,7 @@ int IvocVect::buffer_size() {
 
 void IvocVect::buffer_size(int n) {
     vec_.reserve(n);
+    nrn_vector_bump_change_counter();
 }
 
 static Object** v_resize(void* v) {
@@ -1408,6 +1416,7 @@ static Object** v_append(void* v) {
             same_err("append", x, y);
             x->buffer_size(x->size() + y->size());
             x->vec().insert(x->end(), y->begin(), y->end());
+            nrn_vector_bump_change_counter();
         }
         i++;
     }
@@ -1437,6 +1446,7 @@ static Object** v_insert(void* v) {
             n = x->size();
             x->buffer_size(n + y->size());
             x->vec().insert(x->end(), y->begin(), y->end());
+            nrn_vector_bump_change_counter();
         }
         i++;
     }
@@ -3435,6 +3445,7 @@ static Object** v_resample(void* v) {
     for (int i = 0; i < n; i++)
         temp->elem(i) = v1->elem(int(i / f));
     ans->vec().swap(temp->vec());
+    nrn_vector_bump_change_counter();
 
     delete temp;
 
@@ -3472,6 +3483,7 @@ static Object** v_psth(void* v) {
     }
 
     ans->vec().swap(temp->vec());
+    nrn_vector_bump_change_counter();
 
     delete temp;
 
@@ -3691,6 +3703,7 @@ Object** v_from_python(void* v) {
         hoc_execerror("Python not available", 0);
     }
     Vect* vec = nrnpy_call(nrnpy_vec_from_python_p_, v);
+    nrn_vector_bump_change_counter();
     return vec->temp_objvar();
 }
 

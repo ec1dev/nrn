@@ -1512,6 +1512,7 @@ void nrn_change_nseg(Section* sec, int n) {
         // section's first nodes are not a change.
         if (nold) {
             ++nrn_sections_changed;
+            nrn_data_changed.fetch_add(1, std::memory_order_release);
         }
         node_alloc(sec, (short) n + 1);
         tree_changed = 1;
@@ -1527,6 +1528,7 @@ void nrn_change_nseg(Section* sec, int n) {
             }
         if (nold) {
             ++nrn_sections_changed;
+            nrn_data_changed.fetch_add(1, std::memory_order_release);
         }
     }
 }
