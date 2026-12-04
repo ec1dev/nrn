@@ -30,7 +30,8 @@ set(api_test_files
     symbol_array_dims.cpp
     symbol_object_string.cpp
     template_property.cpp
-    vclamp.cpp)
+    vclamp.cpp
+    vector_change_counter.cpp)
 foreach(api_test_file ${api_test_files})
   string(REPLACE "." "_" api_test_name "${api_test_file}")
   add_executable(${api_test_name} ${api_test_file})
