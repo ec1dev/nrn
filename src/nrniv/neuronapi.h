@@ -111,6 +111,8 @@ NRN_DLLSYM int nrn_segment_mechanisms(Section* sec, double x, Symbol** mechanism
 NRN_DLLSYM int nrn_segment_point_processes(Section* sec, double x, Object** objects, int max);
 NRN_DLLSYM void nrn_rangevar_push(Symbol* sym, Section* sec, double x);
 NRN_DLLSYM double nrn_rangevar_get(Symbol* sym, Section* sec, double x);
+NRN_DLLSYM const size_t* nrn_data_change_counter(void);
+NRN_DLLSYM double* nrn_rangevar_ptr_or_null(Symbol* sym, Section* sec, double x);
 NRN_DLLSYM void nrn_rangevar_set(Symbol* sym, Section* sec, double x, double value);
 NRN_DLLSYM const char* nrn_tree_setup(Section* sec, double x);
 NRN_DLLSYM int nrn_rangevar_get_nothrow(Symbol* sym,
