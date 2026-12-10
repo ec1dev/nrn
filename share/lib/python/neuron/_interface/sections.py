@@ -16,7 +16,6 @@ from threading import get_ident as _get_ident
 from .api import (
     NRN_CLASS_MODULE,
     HOC_LOCK,
-    in_dll,
     _N_MEMB_FUNC,
     in_hoc_call,
     after_hoc_call,
@@ -636,7 +635,7 @@ _UNSET = object()
 # i_membrane_ is no mechanism's: it exists while cvode.use_fast_imem(1) is on.
 _FAST_IMEM = object()
 try:
-    _USE_FAST_IMEM = in_dll(ctypes.c_bool, libnrniv, "nrn_use_fast_imem")
+    _USE_FAST_IMEM = ctypes.c_bool.in_dll(libnrniv, "nrn_use_fast_imem")
 except ValueError:  # not exported: ask CVode
     _USE_FAST_IMEM = None
 
@@ -2176,7 +2175,7 @@ def take_over_legacy_owner_hooks():
         "nrnpy_pysec_cell_equals_p_",
     ):
         try:
-            api.in_dll(ctypes.c_void_p, api.libnrniv, name).value = None
+            ctypes.c_void_p.in_dll(api.libnrniv, name).value = None
         except ValueError:  # not a Python-enabled core
             return
     _owner_hooks[0] = None

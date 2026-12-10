@@ -118,7 +118,7 @@ def _hook(restype, *argtypes, name=None):
         callback = ctypes.CFUNCTYPE(restype, *argtypes)(callback)
         api._CFUNCTYPE_KEEPALIVE.append(callback)
         if name:
-            api.in_dll(ctypes.c_void_p, libnrniv, name).value = ctypes.cast(
+            ctypes.c_void_p.in_dll(libnrniv, name).value = ctypes.cast(
                 callback, ctypes.c_void_p
             ).value
         return callback

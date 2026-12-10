@@ -16,7 +16,6 @@ from . import _coreneuron, _rvp_hook
 from ._docs import top_level_doc as _top_level_doc
 from .api import (
     HOC_LOCK,
-    in_dll,
     _as_double,
     _callback_traceback,
     _decode_hoc_string,
@@ -211,7 +210,7 @@ _pending_callback_exc = None
 _pending_callback_depth = 0
 
 # stoprun before a failed fit_praxis evaluation set it (see _register_praxis_efun).
-_stoprun = in_dll(ctypes.c_int, libnrniv, "stoprun")
+_stoprun = ctypes.c_int.in_dll(libnrniv, "stoprun")
 _praxis_saved_stoprun = [None]
 
 
@@ -831,7 +830,7 @@ def _register_python_finalize():
     from . import api
 
     try:
-        slot = in_dll(ctypes.c_void_p, libnrniv, "p_nrnpython_finalize")
+        slot = ctypes.c_void_p.in_dll(libnrniv, "p_nrnpython_finalize")
     except ValueError:
         return
     register = _exit_registrar()
@@ -839,7 +838,7 @@ def _register_python_finalize():
         return
     # Set under nrniv -python, where hoc_final_exit has already finalized Python
     # and a callback here could not run.
-    methods = in_dll(ctypes.c_void_p, libnrniv, "_ZN6neuron6python7methodsE")
+    methods = ctypes.c_void_p.in_dll(libnrniv, "_ZN6neuron6python7methodsE")
     interpreter_start = ctypes.c_void_p.from_address(
         ctypes.addressof(methods) + api._METHODS_INTERPRETER_START_OFFSET
     )
@@ -870,8 +869,8 @@ def set_savestate_callbacks(store, restore, replace=False):
     returns, not from inside it. Returns False, changing nothing, if NEURON's
     Python module already registered its own, unless ``replace`` is true.
     """
-    store_slot = in_dll(ctypes.c_void_p, libnrniv, "nrnpy_store_savestate")
-    restore_slot = in_dll(ctypes.c_void_p, libnrniv, "nrnpy_restore_savestate")
+    store_slot = ctypes.c_void_p.in_dll(libnrniv, "nrnpy_store_savestate")
+    restore_slot = ctypes.c_void_p.in_dll(libnrniv, "nrnpy_restore_savestate")
     if not replace and (store_slot.value or restore_slot.value):
         return False
 
@@ -940,7 +939,7 @@ def _register_vector_apply_callable():
     else set is left alone.
     """
     try:
-        slot = in_dll(ctypes.c_void_p, libnrniv, "nrnpy_call_func")
+        slot = ctypes.c_void_p.in_dll(libnrniv, "nrnpy_call_func")
     except ValueError:
         return
     if slot.value:
