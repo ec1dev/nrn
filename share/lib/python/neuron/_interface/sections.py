@@ -16,6 +16,7 @@ from threading import get_ident as _get_ident
 from .api import (
     NRN_CLASS_MODULE,
     HOC_LOCK,
+    in_dll,
     _N_MEMB_FUNC,
     in_hoc_call,
     after_hoc_call,
@@ -43,6 +44,7 @@ from .api import (
     _nrn_rangevar_ptr_or_null as _RANGEVAR_PTR_OR_NULL,
     _nrn_rangevar_set_all as _RANGEVAR_SET_ALL,
     _nrn_double_ptr_pop,
+    _nrn_double_ptr_pop_address,
     _nrn_mechanism_insert,
     _nrn_nseg_get,
     _nrn_nseg_set,
@@ -485,6 +487,44 @@ def _pointer_rangevar_set(section, x, name, value):
 # ── _ArrayRangeVar ────────────────────────────────────────────────────────────
 
 
+_SCAN_VALUE = ctypes.c_double()
+_SCAN_ADDRESS = ctypes.addressof(_SCAN_VALUE)
+_MEMMOVE = ctypes.memmove
+
+
+def _last_nonpositive_diam(sec_ptr, sym, nseg):
+    """The x of the last node whose stored diam is <= 0, or None.
+
+    Reads the stored values, as nrn_area_ri's check does, through
+    nrn_rangevar_push (nrn_rangepointer, on every core). On a core with
+    nrn#3978 nrn_rangevar_get first runs the pending recompute, which sets
+    every diam <= 0 to 1e-6 without NEURON's error. One lock for the scan,
+    not one per node. Two calls per node, not one: 91 us at nseg=101 against
+    41 us for nrn_rangevar_get (pinned dev121), on the path that runs only
+    while a diameter recompute is pending (_DIAM_CHANGED).
+    """
+    bad_x = None
+    value = _SCAN_VALUE
+    with HOC_LOCK:  # each pop must take its push (gap-72)
+        pushed = False
+        try:
+            for i in range(nseg):
+                x = (i + 0.5) / nseg
+                pushed = True  # before the push: an interrupt comes as it returns
+                _nrn_rangevar_push(sym, sec_ptr, x)
+                pushed = False
+                # An address and a copy, no pointer object: a gc pass between
+                # nodes can run a finalizer that deletes the section
+                # (test_psection_finalizer).
+                _MEMMOVE(_SCAN_ADDRESS, _nrn_double_ptr_pop_address(), 8)
+                if value.value <= 0.0:
+                    bad_x = x
+        finally:
+            if pushed:
+                _nrn_double_ptr_pop()
+    return bad_x
+
+
 def _diam_node_x(sec, x):
     # The C diam accessors use node_exact (nrnoc/cabcode.cpp:1800), but Python
     # diameter access resolves the 0/1 ends to the adjacent interior segment
@@ -635,7 +675,7 @@ _UNSET = object()
 # i_membrane_ is no mechanism's: it exists while cvode.use_fast_imem(1) is on.
 _FAST_IMEM = object()
 try:
-    _USE_FAST_IMEM = ctypes.c_bool.in_dll(libnrniv, "nrn_use_fast_imem")
+    _USE_FAST_IMEM = in_dll(ctypes.c_bool, libnrniv, "nrn_use_fast_imem")
 except ValueError:  # not exported: ask CVode
     _USE_FAST_IMEM = None
 
@@ -1555,8 +1595,8 @@ class Segment:
             if name == "diam":
                 # Use nrn_segment_diam_get: it runs NEURON's per-section
                 # recalc_area_, so a 3d-defined section reports the recomputed
-                # diameter. The generic range-var read hits the raw pointer
-                # and skips that recompute. A libnrniv without the upstream
+                # diameter. The generic range-var read skips that recompute
+                # on a core without nrn#3978. A libnrniv without the upstream
                 # fix returns the same value as the generic read, so this is
                 # safe on any build.
                 # NEURON defers the error for a non-positive diameter on a
@@ -1573,12 +1613,7 @@ class Segment:
                 # no-3d-points branch: diam_from_list never raises, and a 3d
                 # section's raw node value is not what the getter returns.
                 if _DIAM_CHANGED.value and sec.n3d() <= 1:
-                    nseg = sec.nseg
-                    bad_x = None
-                    for i in range(nseg):
-                        x = (i + 0.5) / nseg
-                        if _RANGEVAR_GET(sym, sec._sec, x) <= 0.0:
-                            bad_x = x
+                    bad_x = _last_nonpositive_diam(sec._sec, sym, sec.nseg)
                     if bad_x is not None:
                         _SEG_DIAM_SET(sec._sec, bad_x, 1e-6)
                         raise RuntimeError(
@@ -2175,7 +2210,7 @@ def take_over_legacy_owner_hooks():
         "nrnpy_pysec_cell_equals_p_",
     ):
         try:
-            ctypes.c_void_p.in_dll(api.libnrniv, name).value = None
+            api.in_dll(ctypes.c_void_p, api.libnrniv, name).value = None
         except ValueError:  # not a Python-enabled core
             return
     _owner_hooks[0] = None

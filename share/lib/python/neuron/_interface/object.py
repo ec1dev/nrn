@@ -21,6 +21,7 @@ from .api import (
     HOC_CLASS_MODULE,
     HOC_LOCK,
     _PySequence_Check,
+    in_dll,
     libnrniv,
     hoc_locked,
     _C_INTS,
@@ -1640,7 +1641,7 @@ if _check.ENABLED and _VEC_CHANGES is not None:
 # scope, `execute(stmt, obj)`, reaches every member on any core, and strdefs
 # have no C API at all. The value crosses in hoc_ac_, a built-in variable that
 # every scope sees.
-_HOC_AC = ctypes.c_double.in_dll(libnrniv, "hoc_ac_")
+_HOC_AC = in_dll(ctypes.c_double, libnrniv, "hoc_ac_")
 
 
 _EXECUTE = None  # n.execute, the HOC built-in, looked up once
@@ -1883,7 +1884,7 @@ def _section_arg_as_sec(args, sec, allow_object=False):
     raise RuntimeError("hoc_execerror: not a Python nrn.Section")
 
 
-_o2loc_hook = ctypes.c_void_p.in_dll(libnrniv, "nrnpy_o2loc_p_")
+_o2loc_hook = in_dll(ctypes.c_void_p, libnrniv, "nrnpy_o2loc_p_")
 
 
 def _check_location_arg(arg):
@@ -1918,7 +1919,7 @@ def _check_location_arg(arg):
         raise RuntimeError("hoc_execerror: not a Python nrn.Segment")
 
 
-_mpiabort_on_error = ctypes.c_int.in_dll(libnrniv, "nrn_mpiabort_on_error_")
+_mpiabort_on_error = in_dll(ctypes.c_int, libnrniv, "nrn_mpiabort_on_error_")
 
 
 class _SuppressCStderr:
@@ -2811,7 +2812,7 @@ def _resolve_template_section(owner, name, idx=None):
     _PACKAGE._template_section_capture.value = 0
     suffix = "".join(f"[{i}]" for i in indices)
     cmd = f"{name}{suffix} {{ _mn_capture_cas() }}"
-    hoc_ac = ctypes.c_double.in_dll(libnrniv, "hoc_ac_")
+    hoc_ac = in_dll(ctypes.c_double, libnrniv, "hoc_ac_")
     saved_ac = hoc_ac.value
     if owner is not None:
         # This hoc_ac_ is the address; braces: no echo. In the object's scope,
@@ -2842,7 +2843,7 @@ def _nd_component_section(owner_name, name, indices):
     private array alike are a HOC error, printed, and an IndexError.
     """
     where = f"{owner_name}.{_member_expr(name, indices)}"
-    hoc_ac = ctypes.c_double.in_dll(libnrniv, "hoc_ac_")
+    hoc_ac = in_dll(ctypes.c_double, libnrniv, "hoc_ac_")
     saved_ac = hoc_ac.value
     hoc_ac.value = 0.0
     try:
@@ -2883,7 +2884,7 @@ def _component_section(owner, owner_name, name, idx):
         )
     if not _PACKAGE._n.section_exists(name, idx, owner):
         raise AttributeError(f"Could not access section '{where}'")
-    hoc_ac = ctypes.c_double.in_dll(libnrniv, "hoc_ac_")
+    hoc_ac = in_dll(ctypes.c_double, libnrniv, "hoc_ac_")
     saved_ac = hoc_ac.value
     hoc_ac.value = 0.0
     cmd = f"{{{owner_name}.{name}[{idx}] hoc_ac_ = this_section()}}".encode()
