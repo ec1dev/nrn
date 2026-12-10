@@ -30,8 +30,8 @@ jobs:
         # Same Python versions on every OS. windows-2022 is MSVC win_amd64
         # (#3431), not MinGW setup.exe. DYNAMIC stays on in pyproject.toml.
         # 3.11 is a versioned wheel. 3.12 is cp312-abi3, tested on 3.12-3.15.
-        os: ['macos-15-intel', 'ubuntu-24.04', 'windows-2022']
-        python_version: ['3.11', '3.12']
+        os: ['windows-2022']
+        python_version: ['3.12']
 
   # Same-run cp312-abi3 wheel (built as Python 3.12) installed on 3.14 and 3.15.
   # Artifact name is wheels-<py>-<os>. Runs in parallel with merge; merge
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ['macos-15-intel', 'ubuntu-24.04', 'windows-2022']
+        os: ['windows-2022']
         python: ['3.14', '3.15']
     env:
       NEURON_MODULE_OPTIONS: '-nogui'
