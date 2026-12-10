@@ -373,6 +373,7 @@ class MultiCompartmentReaction(GeneralizedReaction):
                 if s.name not in all_grids:
                     all_grids.append((s.name, s.charge))
         for sec in active_secs:
+            points = None  # the section's 3-d points, read once if needed
             for seg in sec:
                 local_ptrs = []
                 local_mapped = []
@@ -394,11 +395,59 @@ class MultiCompartmentReaction(GeneralizedReaction):
                                 uberlocal_map_ecs[0] = ecs_grids[
                                     spname
                                 ]._grid_id  # TODO: Just pass the grid_id once per species
+                                if points is None:
+                                    points = species._section_points(sec)
                                 uberlocal_map_ecs[1] = ecs_grids[spname].index_from_xyz(
-                                    *species._xyz(seg)
+                                    *species._xyz(seg, points)
                                 )
                         local_mapped.append(uberlocal_map)
                         local_mapped_ecs.append(uberlocal_map_ecs)
                 self._cur_ptrs.append(tuple(local_ptrs))
                 self._cur_mapped.append(tuple(local_mapped))
                 self._cur_mapped_ecs.append(local_mapped_ecs)
+
+    def _evaluate(self, location, instruction, units=None):
+        rate_f = rxdmath._ensure_arithmeticed(self._original_rate_f)
+        if not self._custom_dynamics:
+            lhs = self._scheme._lhs._items
+            for k, v in zip(list(lhs.keys()), list(lhs.values())):
+                if v == 1:
+                    rate_f = rate_f * k
+                else:
+                    rate_f = rate_f * k**v
+        rate = rate_f
+        if self._original_rate_b:
+            rate_b = rxdmath._ensure_arithmeticed(self._original_rate_b)
+            if not self._custom_dynamics:
+                rhs = self._scheme._rhs._items
+                for k, v in zip(list(rhs.keys()), list(rhs.values())):
+                    if v == 1:
+                        rate_b = rate_b * k
+                    else:
+                        rate_b = rate_b * k**v
+            rate -= rate_b
+        mols = rate._evaluate(
+            location, instruction
+        )  # molecules per square micron per ms
+        if units:
+            reg, sec, x = location
+            area = (
+                self._regions[0]._geometry.volumes1d(sec)[int(x * sec.nseg)]
+                if self._scale_by_area
+                else 1
+            )
+            vol = reg.geometry.volumes1d(sec)[int(x * sec.nseg)]
+            molar = mols * area / molecules_per_mM_um3() / vol  # mM/ms
+            if units == "mM/ms":
+                return molar
+            if units == "mA/cm^2":
+                ratio = area / sec(x).area()
+                return (
+                    self._sources[0]()._species().charge
+                    * ratio
+                    * mols
+                    * h.FARADAY
+                    / (10000 * molecules_per_mM_um3())
+                )
+        else:
+            return mols

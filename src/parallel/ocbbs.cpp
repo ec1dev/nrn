@@ -1,3 +1,4 @@
+#include "nrnpy_hooks.h"
 #include <list>
 #include <InterViews/resource.h>
 
@@ -44,6 +45,20 @@ static void nrnmpi_char_broadcast(char*, int, int) {}
 static void nrnmpi_dbl_broadcast(double*, int, int) {}
 #endif
 extern double* nrn_mech_wtime_;
+
+// NEURON's Python module sets the PythonObject pickle hooks. Without it
+// (nrniv -nopython, or a build without Python) they are null: raise a HOC
+// error that says what is supported instead of calling one.
+static const char* const cannot_send =
+    "only a number, string or Vector can be sent without NEURON's Python module";
+static const char* const cannot_receive =
+    "a Python object can't be received without NEURON's Python module";
+
+static void require_pickle_hook(bool present, const char* message) {
+    if (!present) {
+        hoc_execerror("ParallelContext:", message);
+    }
+}
 
 extern bool nrn_trajectory_request_per_time_step_;
 
@@ -271,6 +286,7 @@ static void pack_help(int i, OcBBS* bbs) {
             bbs->pkint(n);
             bbs->pkvec(n, px);
         } else {  // must be a PythonObject
+            require_pickle_hook(neuron::python::methods.po2pickle != nullptr, cannot_send);
             auto s = neuron::python::methods.po2pickle(*hoc_objgetarg(i));
             bbs->pkpickle(s);
         }
@@ -354,8 +370,8 @@ static Object** upkvec(void* v) {
 
 static Object** upkpyobj(void* v) {
     OcBBS* bbs = (OcBBS*) v;
+    require_pickle_hook(neuron::python::methods.pickle2po != nullptr, cannot_receive);
     std::vector<char> s = bbs->upkpickle();
-    assert(neuron::python::methods.pickle2po);
     Object* po = neuron::python::methods.pickle2po(s);
     --po->refcount;
     return hoc_temp_objptr(po);
@@ -366,7 +382,7 @@ static Object** pyret(void* v) {
     return bbs->pyret();
 }
 Object** BBS::pyret() {
-    assert(neuron::python::methods.pickle2po);
+    require_pickle_hook(neuron::python::methods.pickle2po != nullptr, cannot_receive);
     Object* po = neuron::python::methods.pickle2po(impl_->pickle_ret_);
     impl_->pickle_ret_.clear();
     --po->refcount;
@@ -381,7 +397,7 @@ static Object** py_alltoall_type(int type) {
     if (ifarg(2)) {
         size = int(chkarg(2, -1, 2.14748e9));
     }
-    Object* po = neuron::python::methods.mpi_alltoall_type(size, type);
+    Object* po = nrnpy_call(neuron::python::methods.mpi_alltoall_type, size, type);
     return hoc_temp_objptr(po);
 }
 
@@ -1288,14 +1304,14 @@ std::vector<char> BBSImpl::execute_helper(int id, bool exec) {
                     nrnmpi_int_broadcast(&size, 1, 0);
                     nrnmpi_char_broadcast(s.data(), size, 0);
                 }
-                assert(neuron::python::methods.pickle2po);
+                require_pickle_hook(neuron::python::methods.pickle2po != nullptr, cannot_receive);
                 Object* po = neuron::python::methods.pickle2po(s);
                 --po->refcount;
                 hoc_pushobj(hoc_temp_objptr(po));
             }
         }
         if (style == 3) {
-            assert(neuron::python::methods.call_picklef);
+            require_pickle_hook(neuron::python::methods.call_picklef != nullptr, cannot_receive);
             if (exec) {
                 rs = neuron::python::methods.call_picklef(python_pickle, narg);
             }
@@ -1403,6 +1419,7 @@ void BBSImpl::subworld_worker_execute() {
             nrnmpi_int_broadcast(&n, 1, 0);
             std::vector<char> s(n);
             nrnmpi_char_broadcast(s.data(), n, 0);
+            require_pickle_hook(neuron::python::methods.pickle2po != nullptr, cannot_receive);
             Object* po = neuron::python::methods.pickle2po(s);
             --po->refcount;
             hoc_pushobj(hoc_temp_objptr(po));
@@ -1410,6 +1427,7 @@ void BBSImpl::subworld_worker_execute() {
     }
 
     if (style == 3) {
+        require_pickle_hook(neuron::python::methods.call_picklef != nullptr, cannot_receive);
         auto rs = neuron::python::methods.call_picklef(s, narg);
         assert(!rs.empty());
     } else {
