@@ -1,0 +1,19 @@
+name: Test wheels (do not merge)
+on:
+  push:
+    branches: [bouchet-wheels]
+jobs:
+  wheel:
+    uses: ./.github/workflows/wheel.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu-24.04', 'macos-15']
+        side: ['old', 'new']
+    with:
+      platform: ${{ matrix.os }}
+      side: ${{ matrix.side }}
+      python_version: '3.12'
+      test_python_versions: '3.12'
+      commit: ${{ matrix.side == 'old' && 'd706a94776dee4f3f2f338e4cd2903dc4fd4b359' || '307537faa59dacb6098e2f78ae385e598160765c' }}
+      clone_depth: '0'

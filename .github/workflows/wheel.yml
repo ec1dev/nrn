@@ -16,6 +16,9 @@ on:
         required: false
         default: '3.12,3.13,3.14,3.15'
         type: string
+      side:
+        required: true
+        type: string
       commit:
         description: The commit of NEURON for which to build the wheel
         required: true
@@ -187,7 +190,7 @@ jobs:
       - name: Upload wheel files
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ inputs.python_version }}-${{ inputs.platform }}
+          name: wheel-${{ inputs.side }}-${{ inputs.platform }}
           path: wheelhouse/*.whl
 
       - name: Setup Python 3.11 for testing
