@@ -1,0 +1,19 @@
+name: Test wheels (do not merge)
+on:
+  push:
+    branches: [bouchet-wheels-09af22e]
+jobs:
+  wheel:
+    uses: ./.github/workflows/wheel.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu-24.04']
+        side: ['new']
+    with:
+      platform: ${{ matrix.os }}
+      side: ${{ matrix.side }}
+      python_version: '3.12'
+      test_python_versions: '3.12'
+      commit: 11b059da22140240a787cda8ee25a178580e59ed
+      clone_depth: '0'
